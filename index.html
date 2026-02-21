@@ -1,0 +1,1118 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TD Map Tool v8.3 (Hover Debug UX)</title>
+  <style>
+    :root{
+      --bg:#0b0f14; --panel:#121a24; --line:#243246; --txt:#d6e2f0; --muted:#8aa0b8;
+      --good:#2ecc71; --bad:#e74c3c; --accent:#7cc3ff;
+    }
+    body{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,"Noto Sans KR",sans-serif; background:var(--bg); color:var(--txt); }
+    .wrap{ display:grid; grid-template-columns: 380px 1fr; height:100vh; }
+    .panel{ padding:16px; border-right:1px solid var(--line); background:var(--panel); overflow:auto; }
+    .panel h1{ font-size:16px; margin:0 0 12px; }
+    .row{ display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+    button{
+      background:#182233; color:var(--txt); border:1px solid var(--line);
+      padding:10px 10px; border-radius:10px; cursor:pointer; font-weight:800;
+    }
+    button[disabled]{ opacity:.38; cursor:not-allowed; }
+    button.active{ outline:2px solid var(--accent); }
+    .small{ padding:8px 10px; font-weight:800; }
+    .muted{ color:var(--muted); font-size:12px; line-height:1.45; }
+    .hr{ height:1px; background:var(--line); margin:14px 0; }
+    .kv{ display:grid; grid-template-columns: 1fr auto; gap:6px 10px; align-items:center; margin-top:10px; }
+    .pill{
+      display:inline-flex; gap:6px; align-items:center; padding:6px 10px; border:1px solid var(--line);
+      border-radius:999px; background:#141f2e; font-size:12px; color:var(--muted);
+    }
+    .pill strong{ color:var(--txt); }
+    .canvasWrap{ position:relative; display:flex; align-items:center; justify-content:center; }
+    canvas{ background:#070b10; border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+
+    label{ display:block; font-size:12px; color:var(--muted); margin:10px 0 6px; }
+    input, textarea{
+      width:100%; box-sizing:border-box;
+      background:#0f1621; color:var(--txt); border:1px solid var(--line);
+      border-radius:10px; padding:10px 10px; outline:none;
+      font-size:13px;
+    }
+    textarea{ min-height:72px; resize:vertical; }
+    .hint{ font-size:12px; color:var(--muted); margin-top:8px; }
+
+    .bottomBar{
+      position:absolute; left:18px; right:18px; bottom:18px;
+      display:flex; gap:10px; align-items:center; justify-content:space-between;
+      padding:10px 12px; border:1px solid rgba(255,255,255,0.10);
+      background:rgba(10,14,19,0.75); backdrop-filter: blur(8px);
+      border-radius:14px;
+    }
+    .bottomLeft, .bottomRight{ display:flex; gap:10px; align-items:center; }
+    .bottomInfo{ font-size:12px; color:var(--muted); }
+    .btnPrimary{ border-color: rgba(124,195,255,0.45); }
+    .btnDanger{ border-color: rgba(231,76,60,0.45); }
+    .btnGood{ border-color: rgba(46,204,113,0.45); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <aside class="panel">
+      <h1>TD 맵툴 (v8.3)</h1>
+
+      <div class="muted">
+        <b>편집(Edit)</b>: 좌클릭 배치 / Shift+드래그 / 우클릭 타일 삭제<br/>
+        <b>플레이</b>: 타일 편집 불가<br/>
+        - <b>웨이브 대기(STANDBY)</b>: 노말 타일/타워 배치 가능, <b>우클릭=타워 회수</b><br/>
+        - <b>웨이브 진행(RUNNING/PAUSED)</b>: 배치 불가<br/>
+        - 타워 타게팅: <b>락온</b> (죽음/사거리 이탈 시에만 변경)
+      </div>
+
+      <div class="hr"></div>
+
+      <div class="row">
+        <button id="toolNormal" class="active small">Normal</button>
+        <button id="toolWall" class="small">Wall</button>
+        <button id="toolStart" class="small">Start</button>
+        <button id="toolEnd" class="small">End</button>
+      </div>
+
+      <div class="row">
+        <button id="btnReset" class="small">Reset (All Void)</button>
+        <button id="btnClear" class="small">Clear Walls</button>
+      </div>
+
+      <div class="kv">
+        <div class="muted">연결 상태</div>
+        <div id="connStatus" class="pill"><strong>NO PATH</strong></div>
+
+        <div class="muted">플레이 상태</div>
+        <div id="playStatus" class="pill"><strong>EDIT</strong></div>
+
+        <div class="muted">웨이브</div>
+        <div id="waveStatus" class="pill"><strong>-</strong></div>
+
+        <div class="muted">스폰(이번 웨이브)</div>
+        <div id="spawnStatus" class="pill"><strong>-</strong></div>
+
+        <div class="muted">필드 몬스터</div>
+        <div id="mobStatus" class="pill"><strong>0</strong></div>
+
+        <div class="muted">보유 포인트</div>
+        <div id="pointStatus" class="pill"><strong>0</strong></div>
+
+        <div class="muted">타워 코스트</div>
+        <div id="costStatus" class="pill"><strong>5</strong></div>
+
+        <div class="muted">보유 노말타일</div>
+        <div id="normalStock" class="pill"><strong>0</strong></div>
+      </div>
+
+      <div class="hr"></div>
+
+      <h1 style="font-size:14px; margin:0 0 6px;">웨이브 셋팅</h1>
+
+      <label>총 웨이브 수</label>
+      <input id="inTotalWaves" type="number" min="1" step="1" value="5"/>
+
+      <label>각 웨이브별 등장 몬스터 수</label>
+      <textarea id="inMobsPerWave" placeholder="예) 10,15,20,25,30 또는 10 (단일값)"></textarea>
+      <div class="hint">- 숫자 1개면 모든 웨이브 동일<br/>- 여러 개면 쉼표로 구분, 부족하면 마지막 값으로 채움</div>
+
+      <label>몬스터 스폰 인터벌 (초, 0.1 단위)</label>
+      <input id="inSpawnInterval" type="number" min="0.1" step="0.1" value="0.5"/>
+
+      <label>각 웨이브 종료 시 충전되는 노말 타일 수량</label>
+      <input id="inNormalRecharge" type="number" min="0" step="1" value="1"/>
+
+      <div class="hr"></div>
+
+      <h1 style="font-size:14px; margin:0 0 6px;">전투/경제 셋팅</h1>
+
+      <label>타워 데미지 (자연수)</label>
+      <input id="inTowerDmg" type="number" min="1" step="1" value="10"/>
+
+      <label>타워 공격속도 (초, 0.01 단위)</label>
+      <input id="inTowerAtkSpd" type="number" min="0.01" step="0.01" value="0.5"/>
+
+      <label>타워 사거리 (타일 단위)</label>
+      <input id="inTowerRange" type="number" min="0.1" step="0.1" value="2.5"/>
+
+      <label>몬스터 HP (자연수)</label>
+      <input id="inMobHP" type="number" min="1" step="1" value="35"/>
+
+      <label>타워 코스트 (포인트)</label>
+      <input id="inTowerCost" type="number" min="1" step="1" value="5"/>
+
+      <label>최초 지급 포인트 (플레이 시작 시 1회)</label>
+      <input id="inInitialPoints" type="number" min="0" step="1" value="10"/>
+    </aside>
+
+    <main class="canvasWrap">
+      <canvas id="cv" width="960" height="720"></canvas>
+
+      <div class="bottomBar">
+        <div class="bottomLeft">
+          <button id="btnTowerMode" class="btnPrimary">타워 배치(0)</button>
+          <button id="btnNormalMode" class="btnPrimary">노말 타일 (0)</button>
+          <button id="btnWaveStart" class="btnGood">웨이브 시작</button>
+          <button id="btnWavePause" class="btnDanger">웨이브 중지</button>
+        </div>
+        <div class="bottomRight">
+          <div class="bottomInfo" id="bottomInfo">EDIT: Start/End 연결 후 플레이</div>
+          <button id="btnPlay" class="btnGood">플레이</button>
+          <button id="btnExit" class="btnDanger">종료</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const GRID_W = 24, GRID_H = 18, TILE = 36;
+
+    const T_VOID=0, T_NORMAL=1, T_WALL=2, T_START=3, T_END=4, T_TOWER=5;
+
+    const COLORS = {
+      [T_VOID]:"#05070c",
+      [T_NORMAL]:"#1b2a3e",
+      [T_WALL]:"#3b4d66",
+      [T_START]:"#2ecc71",
+      [T_END]:"#e74c3c",
+      [T_TOWER]:"#2d7bff",
+      pathFill:"rgba(124,195,255,0.18)",
+      pathLine:"rgba(124,195,255,0.8)",
+      grid:"rgba(255,255,255,0.05)",
+      text:"rgba(255,255,255,0.75)"
+    };
+
+    const MOB_SPEED = 3.4;          // tiles/sec
+    const BULLET_SPEED = 10.0;      // tiles/sec
+    const EPS = 1e-6;
+
+    // Hover debug colors
+    const HOVER_OK_LINE  = "rgba(46,204,113,0.95)";
+    const HOVER_BAD_LINE = "rgba(231,76,60,0.95)";
+    const HOVER_OK_FILL  = "rgba(46,204,113,0.18)";
+    const HOVER_BAD_FILL = "rgba(231,76,60,0.18)";
+
+    const cv = document.getElementById("cv");
+    const ctx = cv.getContext("2d");
+    cv.width = GRID_W*TILE; cv.height = GRID_H*TILE;
+
+    const connStatus = document.getElementById("connStatus");
+    const playStatus = document.getElementById("playStatus");
+    const waveStatus = document.getElementById("waveStatus");
+    const spawnStatus = document.getElementById("spawnStatus");
+    const mobStatus = document.getElementById("mobStatus");
+    const pointStatus = document.getElementById("pointStatus");
+    const costStatus = document.getElementById("costStatus");
+    const normalStockEl = document.getElementById("normalStock");
+    const bottomInfo = document.getElementById("bottomInfo");
+
+    const inTotalWaves = document.getElementById("inTotalWaves");
+    const inMobsPerWave = document.getElementById("inMobsPerWave");
+    const inSpawnInterval = document.getElementById("inSpawnInterval");
+    const inNormalRecharge = document.getElementById("inNormalRecharge");
+
+    const inTowerDmg = document.getElementById("inTowerDmg");
+    const inTowerAtkSpd = document.getElementById("inTowerAtkSpd");
+    const inTowerRange = document.getElementById("inTowerRange");
+    const inMobHP = document.getElementById("inMobHP");
+    const inTowerCost = document.getElementById("inTowerCost");
+    const inInitialPoints = document.getElementById("inInitialPoints");
+
+    const toolButtons = {
+      normal: document.getElementById("toolNormal"),
+      wall: document.getElementById("toolWall"),
+      start: document.getElementById("toolStart"),
+      end: document.getElementById("toolEnd"),
+    };
+
+    const btnReset = document.getElementById("btnReset");
+    const btnClear = document.getElementById("btnClear");
+
+    const btnTowerMode = document.getElementById("btnTowerMode");
+    const btnNormalMode = document.getElementById("btnNormalMode");
+    const btnWaveStart = document.getElementById("btnWaveStart");
+    const btnWavePause = document.getElementById("btnWavePause");
+    const btnPlay = document.getElementById("btnPlay");
+    const btnExit = document.getElementById("btnExit");
+
+    let grid = makeVoidGrid();
+    let tool = T_NORMAL;
+
+    let dragging=false, dragPaintEnabled=false;
+
+    let path=[], hasPath=false;
+
+    let mode="EDIT"; // EDIT / PLAY_STANDBY / PLAY_RUNNING / PLAY_PAUSED
+
+    let wavePlan = { totalWaves:5, mobsPerWave:[10,15,20,25,30], spawnInterval:0.5, normalRecharge:1 };
+
+    let waveIndex=0;
+    let spawnedThisWave=0;
+    let timeToNextSpawn=0;
+
+    let mobs=[];
+    let bullets=[];
+
+    let points=0;
+    let towerCost=5;
+    let normalStock=0;
+
+    let towerMode=false;
+    let normalMode=false;
+
+    let towerDmg=10;
+    let towerAtkSpd=0.5;
+    let towerRange=2.5;
+    let mobMaxHP=35;
+
+    // Towers: lock-on targetId + cooldown
+    const towerMap = new Map(); // key "x,y" => {x,y,cooldown,targetId}
+
+    let snapshotGrid=null;
+
+    // Hover tracking
+    let hoverCell = {x:-1,y:-1, valid:false};
+
+    function keyXY(x,y){ return `${x},${y}`; }
+    function deepCloneGrid(g){ return g.map(r=>r.slice()); }
+    function makeVoidGrid(){ return Array.from({length:GRID_H},()=>Array(GRID_W).fill(T_VOID)); }
+    function inBounds(x,y){ return x>=0&&y>=0&&x<GRID_W&&y<GRID_H; }
+
+    function clampInt(v,min,max){ if(!Number.isFinite(v)) return min; return Math.max(min,Math.min(max,v)); }
+    function clampFloat(v,min,max){ if(!Number.isFinite(v)) return min; return Math.max(min,Math.min(max,v)); }
+    function roundTo(v,step){ return Math.round(v/step)*step; }
+
+    function findTile(type){
+      for(let y=0;y<GRID_H;y++) for(let x=0;x<GRID_W;x++) if(grid[y][x]===type) return {x,y};
+      return null;
+    }
+
+    function isWalkable(t){ return (t===T_NORMAL || t===T_START || t===T_END); }
+    function isBlocked(t){ return !isWalkable(t); }
+    function isBuildableBase(t){ return (t===T_NORMAL); }
+
+    const NBR=[{dx:1,dy:0},{dx:0,dy:1},{dx:-1,dy:0},{dx:0,dy:-1}];
+
+    function computePathFromTo(sx,sy, ex,ey){
+      const q=[], visited=Array.from({length:GRID_H},()=>Array(GRID_W).fill(false));
+      const prev=Array.from({length:GRID_H},()=>Array(GRID_W).fill(null));
+      q.push({x:sx,y:sy}); visited[sy][sx]=true;
+
+      while(q.length){
+        const cur=q.shift();
+        if(cur.x===ex && cur.y===ey) break;
+        for(const n of NBR){
+          const nx=cur.x+n.dx, ny=cur.y+n.dy;
+          if(!inBounds(nx,ny) || visited[ny][nx]) continue;
+          if(isBlocked(grid[ny][nx])) continue;
+          visited[ny][nx]=true; prev[ny][nx]=cur;
+          q.push({x:nx,y:ny});
+        }
+      }
+      if(!visited[ey][ex]) return null;
+
+      const p=[]; let cur={x:ex,y:ey};
+      while(cur){ p.push(cur); cur=prev[cur.y][cur.x]; }
+      p.reverse(); return p;
+    }
+
+    function recomputeMainPath(){
+      const s=findTile(T_START), e=findTile(T_END);
+      if(!s||!e){ path=[]; hasPath=false; return; }
+      const p=computePathFromTo(s.x,s.y,e.x,e.y);
+      if(!p){ path=[]; hasPath=false; return; }
+      path=p; hasPath=true;
+    }
+
+    function rebuildTowerMapFromGrid(){
+      towerMap.clear();
+      for(let y=0;y<GRID_H;y++){
+        for(let x=0;x<GRID_W;x++){
+          if(grid[y][x]===T_TOWER){
+            towerMap.set(keyXY(x,y), {x,y,cooldown:0,targetId:null});
+          }
+        }
+      }
+    }
+
+    function possibleTowerCount(){
+      if(towerCost<=0) return 0;
+      return Math.floor(points / towerCost);
+    }
+
+    function setActiveTool(t){
+      tool=t;
+      toolButtons.normal.classList.toggle("active", t===T_NORMAL);
+      toolButtons.wall.classList.toggle("active", t===T_WALL);
+      toolButtons.start.classList.toggle("active", t===T_START);
+      toolButtons.end.classList.toggle("active", t===T_END);
+    }
+
+    function updateConnUI(){
+      if(hasPath){
+        connStatus.innerHTML = `<strong>PATH OK</strong>`;
+        connStatus.style.background="#132a1d";
+        connStatus.style.borderColor="rgba(46,204,113,0.4)";
+      } else {
+        connStatus.innerHTML = `<strong>NO PATH</strong>`;
+        connStatus.style.background="#2a1414";
+        connStatus.style.borderColor="rgba(231,76,60,0.4)";
+      }
+    }
+
+    function updateModeUI(){
+      playStatus.innerHTML = `<strong>${mode.replace("PLAY_","")}</strong>`;
+      pointStatus.innerHTML = `<strong>${points}</strong>`;
+      document.getElementById("costStatus").innerHTML = `<strong>${towerCost}</strong>`;
+      normalStockEl.innerHTML = `<strong>${normalStock}</strong>`;
+
+      btnTowerMode.textContent = `타워 배치(${possibleTowerCount()})`;
+      btnNormalMode.textContent = `노말 타일 (${normalStock})`;
+
+      btnTowerMode.classList.toggle("active", towerMode);
+      btnNormalMode.classList.toggle("active", normalMode);
+
+      const inPlay = (mode!=="EDIT");
+      const canEdit = (mode==="EDIT");
+
+      btnPlay.disabled = !(canEdit && hasPath);
+      btnExit.disabled = !inPlay;
+
+      const canWaveStart = (mode==="PLAY_STANDBY") && (waveIndex>=1) && (waveIndex<=wavePlan.totalWaves) && hasPath;
+      btnWaveStart.disabled = !canWaveStart;
+
+      btnWavePause.disabled = !(mode==="PLAY_RUNNING" || mode==="PLAY_PAUSED");
+      btnWavePause.textContent = (mode==="PLAY_PAUSED") ? "재개" : "웨이브 중지";
+
+      btnTowerMode.disabled = !(mode==="PLAY_STANDBY") || (possibleTowerCount()<=0) || (waveIndex>wavePlan.totalWaves);
+      btnNormalMode.disabled = !(mode==="PLAY_STANDBY") || (normalStock<=0) || (waveIndex>wavePlan.totalWaves);
+
+      Object.values(toolButtons).forEach(b => b.disabled = !canEdit);
+      btnReset.disabled = !canEdit;
+      btnClear.disabled = !canEdit;
+
+      inTotalWaves.disabled = !canEdit;
+      inMobsPerWave.disabled = !canEdit;
+      inSpawnInterval.disabled = !canEdit;
+      inNormalRecharge.disabled = !canEdit;
+
+      inTowerDmg.disabled = !canEdit;
+      inTowerAtkSpd.disabled = !canEdit;
+      inTowerRange.disabled = !canEdit;
+      inMobHP.disabled = !canEdit;
+      inTowerCost.disabled = !canEdit;
+      inInitialPoints.disabled = !canEdit;
+
+      if(mode==="EDIT"){
+        bottomInfo.textContent = hasPath
+          ? "EDIT: '플레이' 누르면 대기 상태로 진입 (1웨이브도 '웨이브 시작' 필요)"
+          : "EDIT: Start/End를 연결해야 플레이 가능";
+      } else if(mode==="PLAY_STANDBY"){
+        if(waveIndex > wavePlan.totalWaves) bottomInfo.textContent = "모든 웨이브 완료 (종료로 EDIT 복귀)";
+        else bottomInfo.textContent = (waveIndex===1)
+          ? "STANDBY: 배치 가능 → '웨이브 시작'으로 1웨이브 시작"
+          : `STANDBY: 웨이브 ${waveIndex-1} 종료 → 배치 가능 / '웨이브 시작'으로 웨이브 ${waveIndex}`;
+      } else if(mode==="PLAY_RUNNING"){
+        bottomInfo.textContent = `RUNNING: 웨이브 ${waveIndex}/${wavePlan.totalWaves} (배치 불가)`;
+      } else {
+        bottomInfo.textContent = `PAUSED: 웨이브 ${waveIndex}/${wavePlan.totalWaves}`;
+      }
+    }
+
+    function updateWaveUI(){
+      if(mode==="EDIT"){
+        waveStatus.innerHTML = `<strong>-</strong>`;
+        spawnStatus.innerHTML = `<strong>-</strong>`;
+        mobStatus.innerHTML = `<strong>${mobs.length}</strong>`;
+        return;
+      }
+      if(waveIndex > wavePlan.totalWaves){
+        waveStatus.innerHTML = `<strong>DONE</strong>`;
+        spawnStatus.innerHTML = `<strong>-</strong>`;
+        mobStatus.innerHTML = `<strong>${mobs.length}</strong>`;
+        return;
+      }
+      const totalMobs = wavePlan.mobsPerWave[Math.max(0,waveIndex-1)] ?? 0;
+      if(mode==="PLAY_RUNNING" || mode==="PLAY_PAUSED"){
+        waveStatus.innerHTML = `<strong>${waveIndex}/${wavePlan.totalWaves}</strong> (${mode==="PLAY_RUNNING"?"running":"paused"})`;
+        spawnStatus.innerHTML = `<strong>${spawnedThisWave}/${totalMobs}</strong>`;
+      } else {
+        waveStatus.innerHTML = `<strong>${waveIndex}/${wavePlan.totalWaves}</strong> (standby)`;
+        spawnStatus.innerHTML = `<strong>0/${totalMobs}</strong>`;
+      }
+      mobStatus.innerHTML = `<strong>${mobs.length}</strong>`;
+    }
+
+    function buildPlanFromInputs(){
+      const total = clampInt(parseInt(inTotalWaves.value||"5",10),1,999);
+      const interval = clampFloat(parseFloat(inSpawnInterval.value||"0.5"),0.1,60.0);
+      const normalRecharge = clampInt(parseInt(inNormalRecharge.value||"1",10),0,999999);
+
+      const raw=(inMobsPerWave.value||"").trim();
+      let arr=[];
+      if(raw.length===0) arr=Array(total).fill(10);
+      else if(raw.indexOf(",")===-1){
+        const v=clampInt(parseInt(raw,10),0,999999);
+        arr=Array(total).fill(v);
+      } else {
+        arr=raw.split(",").map(s=>clampInt(parseInt(s.trim(),10),0,999999)).filter(v=>Number.isFinite(v));
+        if(arr.length===0) arr=[10];
+        while(arr.length<total) arr.push(arr[arr.length-1]);
+        arr=arr.slice(0,total);
+      }
+
+      towerDmg = clampInt(parseInt(inTowerDmg.value||"10",10),1,999999);
+      towerAtkSpd = roundTo(clampFloat(parseFloat(inTowerAtkSpd.value||"0.5"),0.01,10.0),0.01);
+      towerRange = clampFloat(parseFloat(inTowerRange.value||"2.5"),0.1,99.0);
+      mobMaxHP = clampInt(parseInt(inMobHP.value||"35",10),1,999999);
+      towerCost = clampInt(parseInt(inTowerCost.value||"5",10),1,999999);
+
+      const initPts = clampInt(parseInt(inInitialPoints.value||"10",10),0,999999);
+
+      wavePlan = { totalWaves: total, mobsPerWave: arr, spawnInterval: roundTo(interval,0.1), normalRecharge };
+      return { initPts };
+    }
+
+    // ====== EDIT placement ======
+    function canPlaceEdit(x,y,newType){
+      if(!inBounds(x,y)) return false;
+      const cur=grid[y][x];
+
+      if(newType===T_NORMAL){
+        if(cur===T_START||cur===T_END) return false;
+        return true;
+      }
+      if(newType===T_START) return isBuildableBase(cur)||cur===T_START;
+      if(newType===T_END) return isBuildableBase(cur)||cur===T_END;
+
+      if(newType===T_WALL){
+        if(!isBuildableBase(cur)) return false;
+        const s=findTile(T_START), e=findTile(T_END);
+        if(!s||!e) return true;
+
+        const old=grid[y][x];
+        grid[y][x]=T_WALL; recomputeMainPath(); const ok=hasPath;
+        grid[y][x]=old; recomputeMainPath();
+        return ok;
+      }
+      return false;
+    }
+
+    function applyPlaceEdit(x,y,newType){
+      if(!inBounds(x,y)) return;
+
+      if(newType===T_NORMAL){
+        if(grid[y][x]===T_START||grid[y][x]===T_END) return;
+        grid[y][x]=T_NORMAL; return;
+      }
+      if(newType===T_START){
+        if(!canPlaceEdit(x,y,T_START)) return;
+        const oldS=findTile(T_START); if(oldS) grid[oldS.y][oldS.x]=T_NORMAL;
+        if(grid[y][x]===T_END){ grid[y][x]=T_START; if(oldS) grid[oldS.y][oldS.x]=T_END; }
+        else grid[y][x]=T_START;
+        return;
+      }
+      if(newType===T_END){
+        if(!canPlaceEdit(x,y,T_END)) return;
+        const oldE=findTile(T_END); if(oldE) grid[oldE.y][oldE.x]=T_NORMAL;
+        if(grid[y][x]===T_START){ grid[y][x]=T_END; if(oldE) grid[oldE.y][oldE.x]=T_START; }
+        else grid[y][x]=T_END;
+        return;
+      }
+      if(newType===T_WALL){
+        if(!canPlaceEdit(x,y,T_WALL)) return;
+        grid[y][x]=T_WALL; return;
+      }
+    }
+
+    function eraseEdit(x,y){
+      if(!inBounds(x,y)) return;
+      const cur=grid[y][x];
+      if(cur===T_START||cur===T_END) grid[y][x]=T_NORMAL;
+      else grid[y][x]=T_VOID;
+    }
+
+    // ====== PLAY placement ======
+    function canPlaceNormalPlay(x,y){
+      if(mode!=="PLAY_STANDBY") return false;
+      if(!inBounds(x,y)) return false;
+      if(normalStock<=0) return false;
+      if(grid[y][x]!==T_VOID) return false;
+      return true;
+    }
+    function placeNormalPlay(x,y){
+      if(!canPlaceNormalPlay(x,y)) return;
+      grid[y][x]=T_NORMAL;
+      normalStock--;
+      recomputeMainPath();
+    }
+
+    function canPlaceTowerPlay(x,y){
+      if(mode!=="PLAY_STANDBY") return false;
+      if(!inBounds(x,y)) return false;
+      if(possibleTowerCount()<=0) return false;
+      if(grid[y][x]!==T_NORMAL) return false;
+
+      const old=grid[y][x];
+      grid[y][x]=T_TOWER;
+      recomputeMainPath();
+      const ok=hasPath;
+      grid[y][x]=old;
+      recomputeMainPath();
+      return ok;
+    }
+    function placeTowerPlay(x,y){
+      if(!canPlaceTowerPlay(x,y)) return;
+
+      grid[y][x]=T_TOWER;
+      points -= towerCost;
+
+      towerMap.set(keyXY(x,y), {x,y,cooldown:0,targetId:null});
+
+      recomputeMainPath();
+    }
+
+    function refundTowerAt(x,y){
+      if(mode!=="PLAY_STANDBY") return false;
+      if(!inBounds(x,y)) return false;
+      if(grid[y][x]!==T_TOWER) return false;
+
+      grid[y][x]=T_NORMAL;
+      points += towerCost;
+
+      towerMap.delete(keyXY(x,y));
+
+      recomputeMainPath();
+      return true;
+    }
+
+    function screenToCell(evt){
+      const rect=cv.getBoundingClientRect();
+      const mx=(evt.clientX-rect.left)*(cv.width/rect.width);
+      const my=(evt.clientY-rect.top)*(cv.height/rect.height);
+      return {x:Math.floor(mx/TILE), y:Math.floor(my/TILE)};
+    }
+    cv.addEventListener("contextmenu", e=>e.preventDefault());
+
+    cv.addEventListener("mousedown",(e)=>{
+      const {x,y}=screenToCell(e);
+      dragging=true;
+      dragPaintEnabled=e.shiftKey;
+
+      if(mode==="EDIT"){
+        if(e.button===2){
+          eraseEdit(x,y); recomputeMainPath();
+          updateConnUI(); updateModeUI(); updateWaveUI();
+          return;
+        }
+        if(e.button===0){
+          applyPlaceEdit(x,y,tool); recomputeMainPath();
+          updateConnUI(); updateModeUI(); updateWaveUI();
+          return;
+        }
+        return;
+      }
+
+      if(mode==="PLAY_STANDBY"){
+        if(e.button===2){
+          refundTowerAt(x,y);
+          updateModeUI(); updateWaveUI();
+          return;
+        }
+        if(e.button!==0) return;
+
+        if(normalMode){ placeNormalPlay(x,y); updateModeUI(); updateWaveUI(); return; }
+        if(towerMode){ placeTowerPlay(x,y); updateModeUI(); updateWaveUI(); return; }
+      }
+    });
+
+    cv.addEventListener("mousemove",(e)=>{
+      const {x,y}=screenToCell(e);
+
+      hoverCell.x=x; hoverCell.y=y; hoverCell.valid = inBounds(x,y);
+
+      if(!dragging||!dragPaintEnabled) return;
+      if(mode!=="EDIT") return;
+
+      if(e.buttons&2) eraseEdit(x,y);
+      else if(e.buttons&1) applyPlaceEdit(x,y,tool);
+
+      recomputeMainPath();
+      updateConnUI(); updateModeUI(); updateWaveUI();
+    });
+
+    window.addEventListener("mouseup",()=>{ dragging=false; dragPaintEnabled=false; });
+
+    toolButtons.normal.addEventListener("click",()=>setActiveTool(T_NORMAL));
+    toolButtons.wall.addEventListener("click",()=>setActiveTool(T_WALL));
+    toolButtons.start.addEventListener("click",()=>setActiveTool(T_START));
+    toolButtons.end.addEventListener("click",()=>setActiveTool(T_END));
+
+    btnReset.addEventListener("click",()=>{
+      if(mode!=="EDIT") return;
+      grid=makeVoidGrid();
+      recomputeMainPath();
+      updateConnUI(); updateModeUI(); updateWaveUI();
+    });
+
+    btnClear.addEventListener("click",()=>{
+      if(mode!=="EDIT") return;
+      for(let y=0;y<GRID_H;y++){
+        for(let x=0;x<GRID_W;x++){
+          if(grid[y][x]===T_WALL) grid[y][x]=T_NORMAL;
+          if(grid[y][x]===T_TOWER) grid[y][x]=T_NORMAL;
+        }
+      }
+      recomputeMainPath();
+      updateConnUI(); updateModeUI(); updateWaveUI();
+    });
+
+    btnPlay.addEventListener("click",()=>{
+      if(mode!=="EDIT") return;
+      recomputeMainPath();
+      if(!hasPath) return;
+
+      const { initPts } = buildPlanFromInputs();
+
+      snapshotGrid = deepCloneGrid(grid);
+
+      mode="PLAY_STANDBY";
+      waveIndex=1;
+      spawnedThisWave=0; timeToNextSpawn=0;
+
+      mobs=[]; bullets=[];
+      normalStock=0;
+      points=initPts;
+
+      rebuildTowerMapFromGrid();
+      towerMode=false; normalMode=false;
+
+      updateConnUI(); updateModeUI(); updateWaveUI();
+    });
+
+    btnExit.addEventListener("click",()=>{
+      if(mode==="EDIT") return;
+
+      if(snapshotGrid) grid=deepCloneGrid(snapshotGrid);
+
+      mobs=[]; bullets=[];
+      points=0; normalStock=0;
+      towerMode=false; normalMode=false;
+      waveIndex=0; spawnedThisWave=0; timeToNextSpawn=0;
+
+      mode="EDIT";
+      rebuildTowerMapFromGrid();
+      recomputeMainPath();
+      updateConnUI(); updateModeUI(); updateWaveUI();
+    });
+
+    btnWaveStart.addEventListener("click",()=>{
+      if(mode!=="PLAY_STANDBY") return;
+      if(waveIndex<1 || waveIndex>wavePlan.totalWaves) return;
+
+      recomputeMainPath();
+      if(!hasPath) return;
+
+      mode="PLAY_RUNNING";
+      spawnedThisWave=0;
+      timeToNextSpawn=0;
+
+      towerMode=false; normalMode=false;
+
+      updateModeUI(); updateWaveUI();
+    });
+
+    btnWavePause.addEventListener("click",()=>{
+      if(mode==="PLAY_RUNNING") mode="PLAY_PAUSED";
+      else if(mode==="PLAY_PAUSED") mode="PLAY_RUNNING";
+      updateModeUI(); updateWaveUI();
+    });
+
+    btnTowerMode.addEventListener("click",()=>{
+      if(mode!=="PLAY_STANDBY") return;
+      if(possibleTowerCount()<=0) return;
+      towerMode=!towerMode;
+      if(towerMode) normalMode=false;
+      updateModeUI();
+    });
+
+    btnNormalMode.addEventListener("click",()=>{
+      if(mode!=="PLAY_STANDBY") return;
+      if(normalStock<=0) return;
+      normalMode=!normalMode;
+      if(normalMode) towerMode=false;
+      updateModeUI();
+    });
+
+    // ====== Runtime ======
+    function spawnMob(){
+      const s=findTile(T_START), e=findTile(T_END);
+      if(!s||!e||!hasPath) return;
+
+      mobs.push({
+        id: (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)),
+        x: s.x+0.5, y: s.y+0.5,
+        alive:true,
+        path:path,
+        pathIdx:1,
+        hp: mobMaxHP,
+        maxHp: mobMaxHP
+      });
+    }
+
+    function updateWaveRunning(dt){
+      if(waveIndex > wavePlan.totalWaves){ mode="PLAY_STANDBY"; return; }
+
+      const totalMobs = wavePlan.mobsPerWave[waveIndex-1] ?? 0;
+
+      timeToNextSpawn -= dt;
+      while(timeToNextSpawn<=0 && spawnedThisWave<totalMobs){
+        spawnMob();
+        spawnedThisWave++;
+        timeToNextSpawn += wavePlan.spawnInterval;
+      }
+
+      if(spawnedThisWave>=totalMobs && mobs.length===0){
+        normalStock += wavePlan.normalRecharge;
+
+        waveIndex++;
+        spawnedThisWave=0; timeToNextSpawn=0;
+
+        mode="PLAY_STANDBY";
+      }
+    }
+
+    function updateMobs(dt){
+      const speed = MOB_SPEED*dt;
+      const end = findTile(T_END);
+
+      for(const m of mobs){
+        if(!m.alive) continue;
+        if(!m.path || m.pathIdx>=m.path.length){ m.alive=false; continue; }
+
+        const tgt=m.path[m.pathIdx];
+        const tx=tgt.x+0.5, ty=tgt.y+0.5;
+        const dx=tx-m.x, dy=ty-m.y;
+        const dist=Math.hypot(dx,dy);
+
+        if(dist<EPS){ m.pathIdx++; continue; }
+
+        const step=Math.min(speed,dist);
+        m.x += (dx/dist)*step;
+        m.y += (dy/dist)*step;
+
+        if(Math.hypot(tx-m.x, ty-m.y) < 0.02){
+          m.x=tx; m.y=ty; m.pathIdx++;
+        }
+
+        if(end && Math.floor(m.x)===end.x && Math.floor(m.y)===end.y){
+          m.alive=false;
+        }
+      }
+      mobs=mobs.filter(m=>m.alive);
+    }
+
+    function getMobById(id){
+      for(const m of mobs) if(m.id===id) return m;
+      return null;
+    }
+
+    function distTowerToMob(t, m){
+      const dx = m.x - (t.x+0.5);
+      const dy = m.y - (t.y+0.5);
+      return Math.hypot(dx,dy);
+    }
+
+    function closestMobToTower(tx,ty, range){
+      let best=null, bestD=Infinity;
+      const cx=tx+0.5, cy=ty+0.5;
+      for(const m of mobs){
+        const d=Math.hypot(m.x-cx, m.y-cy);
+        if(d<=range && d<bestD){
+          bestD=d; best=m;
+        }
+      }
+      return best;
+    }
+
+    function spawnBullet(fromX,fromY, target){
+      bullets.push({ x:fromX, y:fromY, targetId: target.id });
+    }
+
+    // lock-on outline tracking
+    const targetedMobIds = new Set();
+
+    function updateTowers(dt){
+      targetedMobIds.clear();
+
+      for(const t of towerMap.values()){
+        if(t.targetId){
+          const cur = getMobById(t.targetId);
+          if(!cur || !cur.alive){
+            t.targetId = null;
+          } else {
+            const d = distTowerToMob(t, cur);
+            if(d > towerRange){
+              t.targetId = null;
+            }
+          }
+        }
+
+        if(!t.targetId){
+          const next = closestMobToTower(t.x, t.y, towerRange);
+          t.targetId = next ? next.id : null;
+        }
+
+        if(t.targetId) targetedMobIds.add(t.targetId);
+
+        t.cooldown -= dt;
+        if(t.cooldown > 0) continue;
+        if(!t.targetId) continue;
+
+        const target = getMobById(t.targetId);
+        if(!target || !target.alive){
+          t.targetId = null;
+          continue;
+        }
+
+        spawnBullet(t.x+0.5, t.y+0.5, target);
+        t.cooldown = towerAtkSpd;
+      }
+    }
+
+    function updateBullets(dt){
+      const spd = BULLET_SPEED*dt;
+
+      for(const b of bullets){
+        const target = getMobById(b.targetId);
+        if(!target || !target.alive){ b.dead=true; continue; }
+
+        const tx=target.x, ty=target.y;
+        const dx=tx-b.x, dy=ty-b.y;
+        const dist=Math.hypot(dx,dy);
+
+        if(dist < 0.10){
+          target.hp -= towerDmg;
+          b.dead=true;
+
+          if(target.hp <= 0){
+            target.alive=false;
+            points += 1; // reward per kill
+          }
+          continue;
+        }
+
+        const step=Math.min(spd,dist);
+        if(dist>EPS){
+          b.x += (dx/dist)*step;
+          b.y += (dy/dist)*step;
+        }
+      }
+
+      bullets = bullets.filter(b=>!b.dead);
+      mobs = mobs.filter(m=>m.alive);
+    }
+
+    // ====== DEBUG HOVER UX ======
+    function drawHoverDebug(){
+      if(!(mode==="PLAY_STANDBY" && hoverCell.valid)) return;
+
+      const x=hoverCell.x, y=hoverCell.y;
+
+      // Normal tile placement mode: translucent fill on the cell
+      if(normalMode){
+        const ok = canPlaceNormalPlay(x,y);
+        ctx.save();
+        ctx.fillStyle = ok ? HOVER_OK_FILL : HOVER_BAD_FILL;
+        ctx.fillRect(x*TILE, y*TILE, TILE, TILE);
+        ctx.restore();
+        return;
+      }
+
+      // Tower placement mode: green/red border line on the cell
+      if(towerMode){
+        const ok = canPlaceTowerPlay(x,y);
+        ctx.save();
+        ctx.strokeStyle = ok ? HOVER_OK_LINE : HOVER_BAD_LINE;
+        ctx.lineWidth = 3;
+        // inset to keep stroke inside tile
+        ctx.strokeRect(x*TILE+1.5, y*TILE+1.5, TILE-3, TILE-3);
+        ctx.restore();
+      }
+    }
+
+    // ====== Range guide (tower placement mode only; show only when valid) ======
+    function drawTowerRangeGuide(){
+      if(!(mode==="PLAY_STANDBY" && towerMode)) return;
+      if(!hoverCell.valid) return;
+
+      const hx = hoverCell.x, hy = hoverCell.y;
+      if(!canPlaceTowerPlay(hx, hy)) return;
+
+      const cx = (hx + 0.5) * TILE;
+      const cy = (hy + 0.5) * TILE;
+      const r = towerRange * TILE;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI*2);
+      ctx.fillStyle = "rgba(124,195,255,0.10)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(124,195,255,0.55)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function draw(){
+      ctx.clearRect(0,0,cv.width,cv.height);
+
+      for(let y=0;y<GRID_H;y++){
+        for(let x=0;x<GRID_W;x++){
+          const t=grid[y][x];
+          ctx.fillStyle = COLORS[t] ?? COLORS[T_VOID];
+          ctx.fillRect(x*TILE, y*TILE, TILE, TILE);
+        }
+      }
+
+      if(hasPath && path.length){
+        ctx.fillStyle = COLORS.pathFill;
+        for(const p of path) ctx.fillRect(p.x*TILE, p.y*TILE, TILE, TILE);
+
+        ctx.strokeStyle = COLORS.pathLine;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for(let i=0;i<path.length;i++){
+          const p=path[i];
+          const cx=p.x*TILE+TILE/2, cy=p.y*TILE+TILE/2;
+          if(i===0) ctx.moveTo(cx,cy); else ctx.lineTo(cx,cy);
+        }
+        ctx.stroke();
+      }
+
+      // 1) Debug hover overlay (fill/border)
+      drawHoverDebug();
+
+      // 2) Range guide (tower mode only, valid only)
+      drawTowerRangeGuide();
+
+      // grid lines
+      ctx.strokeStyle = COLORS.grid;
+      ctx.lineWidth = 1;
+      for(let x=0;x<=GRID_W;x++){ ctx.beginPath(); ctx.moveTo(x*TILE,0); ctx.lineTo(x*TILE,GRID_H*TILE); ctx.stroke(); }
+      for(let y=0;y<=GRID_H;y++){ ctx.beginPath(); ctx.moveTo(0,y*TILE); ctx.lineTo(GRID_W*TILE,y*TILE); ctx.stroke(); }
+
+      // mobs + hp bar + target outline
+      for(const m of mobs){
+        const px=m.x*TILE, py=m.y*TILE;
+
+        ctx.beginPath();
+        ctx.fillStyle="rgba(255,255,255,0.92)";
+        ctx.arc(px,py,TILE*0.22,0,Math.PI*2);
+        ctx.fill();
+
+        if(targetedMobIds.has(m.id)){
+          ctx.beginPath();
+          ctx.arc(px,py,TILE*0.28,0,Math.PI*2);
+          ctx.strokeStyle = "rgba(124,195,255,0.95)";
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+
+        const barW=TILE*0.70, barH=5;
+        const bx=px-barW/2, by=py-TILE*0.40;
+        const ratio=Math.max(0,Math.min(1,m.hp/m.maxHp));
+        ctx.fillStyle="rgba(0,0,0,0.45)";
+        ctx.fillRect(bx,by,barW,barH);
+        ctx.fillStyle="rgba(46,204,113,0.9)";
+        ctx.fillRect(bx,by,barW*ratio,barH);
+        ctx.strokeStyle="rgba(255,255,255,0.15)";
+        ctx.strokeRect(bx,by,barW,barH);
+      }
+
+      // bullets
+      for(const b of bullets){
+        const px=b.x*TILE, py=b.y*TILE;
+        ctx.beginPath();
+        ctx.fillStyle="rgba(124,195,255,0.95)";
+        ctx.arc(px,py,3,0,Math.PI*2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle=COLORS.text;
+      ctx.font="12px system-ui,-apple-system,Segoe UI,Roboto,Noto Sans KR";
+      let tip="";
+      if(mode==="EDIT") tip="EDIT: 우클릭=타일 삭제 / Shift+드래그";
+      else if(mode==="PLAY_STANDBY"){
+        tip = towerMode ? "STANDBY: 타워 배치 (hover=초록/빨강 테두리, 유효 시 사거리 가이드)" :
+              (normalMode ? "STANDBY: 노말 타일 배치 (hover=초록/빨강 면)" : "STANDBY: 배치 가능 / 우클릭=타워 회수");
+      } else if(mode==="PLAY_RUNNING") tip="RUNNING: 타워 락온 공격 (배치 불가)";
+      else tip="PAUSED";
+      ctx.fillText(tip,10,18);
+    }
+
+    let last=performance.now();
+    function loop(now){
+      const dt=Math.min(0.05,(now-last)/1000);
+      last=now;
+
+      recomputeMainPath();
+
+      if(mode==="PLAY_RUNNING"){
+        updateWaveRunning(dt);
+        updateMobs(dt);
+        updateTowers(dt);
+        updateBullets(dt);
+      } else if(mode==="PLAY_PAUSED"){
+        // paused
+      } else {
+        bullets=[];
+        targetedMobIds.clear();
+      }
+
+      updateConnUI();
+      updateModeUI();
+      updateWaveUI();
+      draw();
+
+      requestAnimationFrame(loop);
+    }
+
+    // ====== Wave runtime ======
+    function updateWaveRunning(dt){
+      if(waveIndex > wavePlan.totalWaves){ mode="PLAY_STANDBY"; return; }
+
+      const totalMobs = wavePlan.mobsPerWave[waveIndex-1] ?? 0;
+
+      timeToNextSpawn -= dt;
+      while(timeToNextSpawn<=0 && spawnedThisWave<totalMobs){
+        spawnMob();
+        spawnedThisWave++;
+        timeToNextSpawn += wavePlan.spawnInterval;
+      }
+
+      if(spawnedThisWave>=totalMobs && mobs.length===0){
+        normalStock += wavePlan.normalRecharge;
+
+        waveIndex++;
+        spawnedThisWave=0; timeToNextSpawn=0;
+
+        mode="PLAY_STANDBY";
+      }
+    }
+
+    // ====== Init ======
+    inMobsPerWave.value = "10,15,20,25,30";
+
+    setActiveTool(T_NORMAL);
+    recomputeMainPath();
+    rebuildTowerMapFromGrid();
+    updateConnUI(); updateModeUI(); updateWaveUI();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
